@@ -2,13 +2,12 @@
 /**
  * Renders an exact 640x480 @ 60fps hard-pixel gameplay showcase trailer
  * (`roaring-roy-trailer.mp4`) directly from the live Roaring Roy canvas,
- * featuring choreographed live gameplay across all 6 stages, all new animations
- * (belly-crawl, crouch-roar, dig, victory dance), new enemies, gizmos, Hot-Chili
- * Turbo mode, King Raccoon boss fight, and muxed chiptune BGM tracks!
+ * driven by a reactive TAS-grade speedrun pilot using live world telemetry!
  *
  * Usage:
  *   npm run build
- *   npx --yes -p playwright-core node scripts/render_trailer.mjs
+ *   node scripts/render_trailer.mjs --check   # Fast 2s scorecard dry-run (no ffmpeg)
+ *   node scripts/render_trailer.mjs           # Full 640x480 @ 60fps MP4 + BGM render
  */
 
 import http from 'node:http';
@@ -27,6 +26,7 @@ const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrom
 const FPS = 60;
 const W = 640;
 const H = 480;
+const DRY_RUN = process.argv.includes('--check');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -56,30 +56,32 @@ async function main() {
   }
   fs.mkdirSync(path.dirname(RAW_MP4), { recursive: true });
 
-  // 1. Spawn ffmpeg to encode exact 640x480 @ 60fps raw RGBA frames -> crisp lossless-like H.264
-  const ff = spawn(
-    'ffmpeg',
-    [
-      '-y',
-      '-f', 'rawvideo',
-      '-pix_fmt', 'rgba',
-      '-s', `${W}x${H}`,
-      '-r', String(FPS),
-      '-i', 'pipe:0',
-      '-c:v', 'libx264',
-      '-preset', 'medium',
-      '-crf', '18',
-      '-pix_fmt', 'yuv420p',
-      '-color_range', 'tv',
-      RAW_MP4,
-    ],
-    { stdio: ['pipe', 'ignore', 'pipe'] }
-  );
-
+  let ff = null;
   let ffStderr = '';
-  ff.stderr.on('data', (d) => (ffStderr += d.toString()));
-
   let totalFrames = 0;
+
+  if (!DRY_RUN) {
+    ff = spawn(
+      'ffmpeg',
+      [
+        '-y',
+        '-f', 'rawvideo',
+        '-pix_fmt', 'rgba',
+        '-s', `${W}x${H}`,
+        '-r', String(FPS),
+        '-i', 'pipe:0',
+        '-c:v', 'libx264',
+        '-preset', 'medium',
+        '-crf', '18',
+        '-pix_fmt', 'yuv420p',
+        '-color_range', 'tv',
+        RAW_MP4,
+      ],
+      { stdio: ['pipe', 'ignore', 'pipe'] }
+    );
+    ff.stderr.on('data', (d) => (ffStderr += d.toString()));
+  }
+
   const writeFrame = (buf) =>
     new Promise((resolve, reject) => {
       if (buf.length !== W * H * 4) {
@@ -87,6 +89,10 @@ async function main() {
         return;
       }
       totalFrames++;
+      if (!ff) {
+        resolve();
+        return;
+      }
       if (!ff.stdin.write(buf)) {
         ff.stdin.once('drain', resolve);
       } else {
@@ -94,7 +100,6 @@ async function main() {
       }
     });
 
-  // 2. Ephemeral local HTTP server serving dist/ + POST /frame binary receiver
   const server = http.createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/frame') {
       const chunks = [];
@@ -128,9 +133,7 @@ async function main() {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   const url = `http://127.0.0.1:${port}/`;
-  console.log(`[trailer] Serving dist/ at ${url}`);
 
-  // 3. Launch headless Chrome pointing to our local server
   const browser = await chromium.launch({
     executablePath: CHROME_PATH,
     headless: true,
@@ -141,16 +144,14 @@ async function main() {
   page.on('pageerror', (e) => console.error('[pageerror]', e));
   await page.goto(url, { waitUntil: 'domcontentloaded' });
 
-  // Wait until all game assets have loaded and mode === 'title'
   await page.waitForFunction(() => {
     const eng = window.__ROARING_ROY__;
     return eng && eng.getDebugState().mode === 'title';
   }, { timeout: 25000 });
 
-  console.log('[trailer] Game loaded! Starting choreographed 640x480 @ 60fps capture...');
+  console.log(`[trailer] ${DRY_RUN ? 'DRY-RUN SCORECARD' : 'FULL 640x480 @ 60fps CAPTURE'} started...`);
 
-  // 4. Execute choreographed multi-stage gameplay showcase inside the browser!
-  const bossStartFrame = await page.evaluate(async () => {
+  const result = await page.evaluate(async (dryRun) => {
     const eng = window.__ROARING_ROY__;
     const canvas = document.getElementById('game');
     const ctx = canvas.getContext('2d');
@@ -158,21 +159,35 @@ async function main() {
 
     let frameIdx = 0;
     const capture = async () => {
-      const img = ctx.getImageData(0, 0, 640, 480);
-      const res = await fetch('/frame', {
-        method: 'POST',
-        body: img.data,
-      });
-      if (!res.ok) throw new Error('Frame upload failed');
+      if (!dryRun) {
+        const img = ctx.getImageData(0, 0, 640, 480);
+        const res = await fetch('/frame', { method: 'POST', body: img.data });
+        if (!res.ok) throw new Error('Frame upload failed');
+      }
       frameIdx++;
     };
 
-    /** Run `n` frames using `inputFn(i, state)` with optional fade-in/fade-out and caption ribbon. */
-    const runClip = async (n, opts, inputFn) => {
-      const fadeIn = opts.fadeIn ?? 14;
-      const fadeOut = opts.fadeOut ?? 14;
-      const captionStart = opts.captionStart ?? 16;
-      const captionEnd = opts.captionEnd ?? n - 24;
+    const report = [];
+
+    const runClip = async (label, n, opts, inputFn) => {
+      const fadeIn = opts.fadeIn ?? 12;
+      const fadeOut = opts.fadeOut ?? 12;
+      const captionStart = opts.captionStart ?? 12;
+      const captionEnd = opts.captionEnd ?? n - 20;
+
+      const startRadar = eng.getWorldRadar();
+      let minHp = startRadar.roy.hp;
+      let hits = 0;
+      let prevHp = startRadar.roy.hp;
+      let maxCombo = 0;
+      const startEnemies = startRadar.enemies.length;
+      const startBricks = startRadar.bricks.length;
+      const startCrates = startRadar.crates.length;
+      const startDigs = startRadar.digMounds.length;
+      const startBossHp = startRadar.boss?.hp ?? null;
+      let maxRingCollected = 0;
+      let ringCompleted = false;
+
       for (let i = 0; i < n; i++) {
         let fade = 0;
         if (fadeIn > 0 && i < fadeIn) fade = 1 - i / fadeIn;
@@ -186,359 +201,713 @@ async function main() {
           endCard: Boolean(opts.endCard),
         });
 
-        const st = eng.getDebugState();
-        const inp = inputFn ? inputFn(i, st) : {};
+        const radar = eng.getWorldRadar();
+        const inp = inputFn ? inputFn(i, radar) : {};
         eng.stepManual(inp);
         await capture();
+
+        const after = eng.getWorldRadar();
+        if (after.roy.hp < prevHp) hits += prevHp - after.roy.hp;
+        prevHp = after.roy.hp;
+        if (after.roy.hp < minHp) minHp = after.roy.hp;
+        if (after.combo > maxCombo) maxCombo = after.combo;
+        for (const br of after.boneRings) {
+          if (br.collected > maxRingCollected) maxRingCollected = br.collected;
+          if (br.completed) ringCompleted = true;
+        }
       }
       eng.setTrailerOverlay({});
+
+      const endRadar = eng.getWorldRadar();
+      report.push({
+        label,
+        frames: n,
+        endTx: Number((endRadar.roy.x / 32).toFixed(1)),
+        endTy: Number((endRadar.roy.y / 32).toFixed(1)),
+        hits,
+        hp: `${startRadar.roy.hp}->${endRadar.roy.hp}`,
+        score: endRadar.score,
+        bones: endRadar.bones,
+        ko: startEnemies - endRadar.enemies.length,
+        bricks: startBricks - endRadar.bricks.length,
+        crates: startCrates - endRadar.crates.length,
+        digs: startDigs - endRadar.digMounds.length,
+        stars: endRadar.stars.filter(Boolean).length,
+        maxCombo,
+        ring: ringCompleted ? 'DONE!' : maxRingCollected > 0 ? `${maxRingCollected}/8` : '-',
+        bossHp: startBossHp !== null ? `${startBossHp}->${endRadar.boss?.hp ?? 0}` : '-',
+      });
+    };
+
+    // Helper: steer horizontally toward targetX smoothly
+    const steerX = (rx, targetX, tol = 6) => {
+      if (rx < targetX - tol) return { right: true };
+      if (rx > targetX + tol) return { left: true };
+      return {};
     };
 
     // =========================================================================
-    // CLIP 1: TITLE SCREEN & 6-STAGE SELECT (4.4s = 264 frames)
+    // CLIP 1: TITLE SCREEN & 6-STAGE SELECT (4.0s = 240 frames)
     // =========================================================================
     eng.setTrailerScene({ mode: 'title', stageSelectOpen: false, titleCursor: 0 });
-    await runClip(126, { fadeIn: 18, fadeOut: 0 }, (i) => {
-      if (i === 95) return { downPressed: true };
+    await runClip('1A Title', 114, { fadeIn: 16, fadeOut: 0 }, (i) => {
+      if (i === 86) return { downPressed: true };
       return {};
     });
     eng.setTrailerScene({ mode: 'title', stageSelectOpen: true, titleCursor: 0 });
-    await runClip(138, { fadeIn: 0, fadeOut: 14 }, (i) => {
-      if (i === 24 || i === 44 || i === 64 || i === 84 || i === 104) {
-        return { downPressed: true };
-      }
+    await runClip('1B StageSelect', 126, { fadeIn: 0, fadeOut: 12 }, (i) => {
+      if (i === 20 || i === 38 || i === 56 || i === 74 || i === 92) return { downPressed: true };
       return {};
     });
 
     // =========================================================================
-    // CLIP 2: STAGE 1 — SUNNY BACKYARD: DIG, CRATE, BELLY-CRAWL & ROAR (9.2s = 552 frames)
+    // CLIP 2: STAGE 1 — SUNNY BACKYARD PRO RUN (9.2s = 552 frames)
+    // Dig mound -> collect burst -> smash crate -> belly-crawl tunnel ->
+    // ROAR stun & STOMP Alley Cat -> leap onto Squirrel ledge & STOMP ->
+    // Spring Pad boost -> clear creek pit & STOMP Garden Frog!
     // =========================================================================
     eng.setTrailerScene({ stageIndex: 0, tx: 3.5, ty: 14, facing: 1, keepScore: false });
-    let dugMound = false;
-    let digWait = 0;
-    let smashedCrate = false;
-    let roaredCat = false;
-    let jumpedAfterRoar = false;
+    let s1Dug = false;
+    let s1DigHold = 0;
+    let s1CrateSmashed = false;
+    let s1JumpLock = 0;
     await runClip(
+      '2 SunnyBackyard',
       552,
       {
         caption: 'DIG, BELLY-CRAWL & ROAR!',
-        sub: 'SUNNY BACKYARD  |  4 NEW DACHSHUND ANIMATIONS',
-        fadeIn: 14,
-        fadeOut: 14,
-        captionStart: 12,
-        captionEnd: 240,
-      },
-      (i, st) => {
-        const tx = st.royX / 32;
-        // 1. Walk to Dig Mound at col 8 and DIG!
-        if (!dugMound) {
-          if (tx < 7.8) return { right: true };
-          dugMound = true;
-          digWait = 46;
-          return { pouncePressed: true }; // Triggers dog_dig!
-        }
-        if (digWait > 0) {
-          digWait--;
-          if (digWait < 12) return { right: true };
-          return {};
-        }
-        // 2. Sprint right & pounce-smash Crate at col 13!
-        if (!smashedCrate && tx >= 11.4 && tx < 13.6) {
-          smashedCrate = true;
-          return { right: true, pouncePressed: true };
-        }
-        // 3. Belly-crawl through the 1-tile tunnel (cols 18..25)!
-        if (tx >= 16.4 && tx <= 25.8) {
-          return { down: true, right: true };
-        }
-        // 4. Emerge and ROAR at Alley Cat (col 29) then Spin-Stomp it!
-        if (!roaredCat && tx >= 26.8) {
-          roaredCat = true;
-          return { right: true, barkPressed: true };
-        }
-        if (roaredCat && !jumpedAfterRoar && tx >= 28.0) {
-          jumpedAfterRoar = true;
-          return { right: true, jump: true, jumpPressed: true };
-        }
-        // 5. Leap cleanly over creek pit (cols 40..43) & spin double-jump!
-        if (tx >= 38.4 && tx <= 40.5) {
-          return { right: true, jump: true, jumpPressed: tx < 39.0 };
-        }
-        if (tx > 40.5 && tx < 43.2) {
-          return { right: true, jump: true, jumpPressed: i % 16 === 0 };
-        }
-        if (tx >= 31.2 && tx <= 31.7) {
-          return { right: true, jump: true, jumpPressed: true };
-        }
-        return { right: true };
-      }
-    );
-
-    // =========================================================================
-    // CLIP 3: STAGE 2 — MAPLE HOLLOW: MUSHROOMS, SEE-SAW & BURLY BADGER (7.5s = 450 frames)
-    // =========================================================================
-    // Part 3A: Giant Bouncy Mushroom -> Physics See-Saw over Briars!
-    eng.setTrailerScene({ stageIndex: 1, tx: 19.5, ty: 14, facing: 1, keepScore: true });
-    let hoppedSeeSaw = false;
-    await runClip(
-      235,
-      {
-        caption: 'PHYSICS SEE-SAWS & MUSHROOMS!',
-        sub: 'MAPLE HOLLOW  |  AUTUMN GAUNTLET',
+        sub: 'SUNNY BACKYARD  |  ZERO-DAMAGE PRO RUN',
         fadeIn: 12,
-        fadeOut: 10,
-        captionStart: 10,
-        captionEnd: 215,
-      },
-      (i, st) => {
-        const tx = st.royX / 32;
-        if (tx < 22.8) return { right: true };
-        // Wait while bouncing off mushroom onto seesaw (col 28)
-        if (tx >= 28.2 && !hoppedSeeSaw) {
-          hoppedSeeSaw = true;
-          return { right: true, jump: true, jumpPressed: true };
-        }
-        if (tx >= 32.5 && tx < 34.5) return { right: true, barkPressed: i % 35 === 0 };
-        return { right: true };
-      }
-    );
-
-    // Part 3B: Burly Badger charge -> ROAR stun -> Spin-Stomp -> Brick smash!
-    eng.setTrailerScene({ stageIndex: 1, tx: 77.2, ty: 14, facing: 1, keepScore: true });
-    let stunnedBadger = false;
-    let stompFrame = -1;
-    let smashedS2Brick = false;
-    await runClip(
-      215,
-      {
-        caption: 'NEW ENEMY: BURLY BADGER!',
-        sub: 'STUN ARMORED CHARGERS WITH YOUR SONIC ROAR',
-        fadeIn: 10,
         fadeOut: 12,
         captionStart: 10,
-        captionEnd: 195,
+        captionEnd: 230,
       },
-      (i, st) => {
-        const tx = st.royX / 32;
-        if (!stunnedBadger && tx >= 79.0) {
-          stunnedBadger = true;
-          stompFrame = i + 10;
+      (i, r) => {
+        const rx = r.roy.x;
+        const tx = rx / 32;
+        if (s1JumpLock > 0) s1JumpLock--;
+
+        // 1. Dig first mound at col 8 cleanly!
+        if (!s1Dug) {
+          const dm = r.digMounds.find((d) => d.x > 200 && d.x < 310);
+          if (dm && Math.abs(rx - dm.x) > 8) return steerX(rx, dm.x, 6);
+          s1Dug = true;
+          s1DigHold = 36;
+          return { pouncePressed: true };
+        }
+        if (s1DigHold > 0) {
+          s1DigHold--;
+          return {};
+        }
+
+        // 2. Pounce-smash crate at col 13!
+        const crate = r.crates.find((c) => c.x > 380 && c.x < 460);
+        if (crate && !s1CrateSmashed && crate.x - rx < 48 && crate.x - rx > 10) {
+          s1CrateSmashed = true;
+          return { right: true, pouncePressed: true };
+        }
+
+        // 3. Belly-crawl through the 1-tile tunnel (cols 18..25)!
+        if (tx >= 16.5 && tx <= 25.8) {
+          return { down: true, right: true };
+        }
+
+        // 4. Smart reactive combat vs Cat (col 29), Squirrel (col 33, ledge), Frog (col 50)!
+        const cat = r.enemies.find((e) => e.kind === 'cat');
+        if (cat) {
+          const dx = cat.x - rx;
+          if (cat.state !== 'stunned' && dx > 35 && dx < 120 && r.roy.barkCooldown <= 0) {
+            return { right: true, barkPressed: true };
+          }
+          if (dx > -10 && dx < 90 && r.roy.onGround && s1JumpLock <= 0) {
+            s1JumpLock = 14;
+            return { right: true, jump: true, jumpPressed: true };
+          }
+          if (!r.roy.onGround && Math.abs(dx) < 50) {
+            return { ...steerX(rx, cat.x, 4), jump: r.roy.vy < 0 };
+          }
+        }
+
+        // 5. Deflect any incoming acorn!
+        const incomingAcorn = r.enemyProjectiles.find((p) => !p.reflected && p.x > rx && p.x - rx < 110);
+        if (incomingAcorn && r.roy.barkCooldown <= 0) {
           return { right: true, barkPressed: true };
         }
-        if (stunnedBadger && i === stompFrame) {
+
+        // 6. Hop cleanly over creek pit (cols 40..43)!
+        if (tx >= 38.6 && tx <= 40.2 && r.roy.onGround) {
           return { right: true, jump: true, jumpPressed: true };
         }
-        if (tx >= 86.2 && !smashedS2Brick) {
-          smashedS2Brick = true;
-          return { right: true, barkPressed: true };
+        if (tx > 40.2 && tx < 43.8 && !r.roy.onGround) {
+          const needDouble = r.roy.vy > 40 && r.roy.airJumpsLeft > 0;
+          return { right: true, jump: true, jumpPressed: needDouble };
         }
-        return { right: tx < 93.0, jump: stunnedBadger && i > stompFrame && i < stompFrame + 22 };
+
+        // 7. Leap onto Garden Frog (col 50) to stomp it cleanly!
+        const frog = r.enemies.find((e) => e.kind === 'frog');
+        if (frog) {
+          const dx = frog.x - rx;
+          if (dx > 15 && dx < 110 && r.roy.onGround && s1JumpLock <= 0) {
+            s1JumpLock = 16;
+            return { right: true, jump: true, jumpPressed: true };
+          }
+          if (!r.roy.onGround && dx > -20 && dx < 70) {
+            return { ...steerX(rx, frog.x, 4), jump: r.roy.vy < 0 };
+          }
+        }
+
+        return { right: true, jump: !r.roy.onGround && r.roy.vy < 0 };
       }
     );
 
     // =========================================================================
-    // CLIP 4: STAGE 3 — SUNKEN BURROW: CROUCH-ROAR & HOT-CHILI TURBO! (8.2s = 492 frames)
+    // CLIP 3A: STAGE 2 — MAPLE HOLLOW: BOUNCY MUSHROOM & PHYSICS SEE-SAW! (4.0s = 240f)
     // =========================================================================
-    // Part 4A: Crystal Caverns belly-crawl + CROUCH-ROAR shattering brick wall!
-    eng.setTrailerScene({ stageIndex: 2, tx: 14.0, ty: 14, facing: 1, keepScore: true });
-    let crouchRoared1 = false;
-    let crouchRoared2 = false;
+    eng.setTrailerScene({ stageIndex: 1, tx: 19.0, ty: 14, facing: 1, keepScore: true });
+    let s2SawHop = false;
     await runClip(
+      '3A MapleSeeSaw',
       240,
+      {
+        caption: 'PHYSICS SEE-SAWS & MUSHROOMS!',
+        sub: 'MAPLE HOLLOW  |  BOUNCE & LAUNCH OVER BRIARS',
+        fadeIn: 10,
+        fadeOut: 10,
+        captionStart: 8,
+        captionEnd: 220,
+      },
+      (_i, r) => {
+        const rx = r.roy.x;
+        const tx = rx / 32;
+        // Hop cleanly over Hedgehog at col 20 onto Giant Mushroom at col 23!
+        const hog = r.enemies.find((e) => e.kind === 'hedgehog');
+        if (hog && hog.x - rx > 20 && hog.x - rx < 95 && r.roy.barkCooldown <= 0) {
+          return { right: true, barkPressed: true }; // Flip hedgehog!
+        }
+        if (hog && Math.abs(hog.x - rx) < 42 && r.roy.onGround) {
+          return { right: true, jump: true, jumpPressed: true };
+        }
+        // Steer cleanly onto See-Saw center (col 28) after mushroom bounce, then launch off right end!
+        if (tx >= 23.2 && tx < 27.6 && !r.roy.onGround) {
+          return { right: true, jump: r.roy.vy < -150 };
+        }
+        if (tx >= 28.4 && tx < 31.2 && r.roy.onGround && !s2SawHop) {
+          s2SawHop = true;
+          return { right: true, jump: true, jumpPressed: true };
+        }
+        if (tx >= 29.0 && tx < 32.5 && !r.roy.onGround && r.roy.vy > 60 && r.roy.airJumpsLeft > 0) {
+          return { right: true, jump: true, jumpPressed: true };
+        }
+        // Stomp Garden Frog at col 35!
+        const frog = r.enemies.find((e) => e.kind === 'frog');
+        if (frog && frog.x - rx > 15 && frog.x - rx < 95 && r.roy.onGround) {
+          return { right: true, jump: true, jumpPressed: true };
+        }
+        return { right: true, jump: !r.roy.onGround && r.roy.vy < 0 };
+      }
+    );
+
+    // =========================================================================
+    // CLIP 3B: STAGE 2 — BURLY BADGER STUN + DOUBLE-STOMP KO + BRICK SMASH! (3.8s = 228f)
+    // =========================================================================
+    eng.setTrailerScene({ stageIndex: 1, tx: 75.5, ty: 14, facing: 1, keepScore: true });
+    let badgerJumpCd = 0;
+    await runClip(
+      '3B BurlyBadger',
+      228,
+      {
+        caption: 'NEW ENEMY: BURLY BADGER!',
+        sub: 'STUN ARMORED CHARGERS WITH ROAR, THEN DOUBLE-STOMP',
+        fadeIn: 10,
+        fadeOut: 12,
+        captionStart: 8,
+        captionEnd: 208,
+      },
+      (_i, r) => {
+        const rx = r.roy.x;
+        if (badgerJumpCd > 0) badgerJumpCd--;
+
+        // Bat back or jump over any falling acorn from the Squirrel perched above (col 84)!
+        const acorn = r.enemyProjectiles.find((p) => !p.reflected && Math.abs(p.x - rx) < 90 && Math.abs(p.y - (r.roy.y - 18)) < 56);
+        if (acorn && r.roy.barkCooldown <= 0) {
+          return { right: acorn.x >= rx, left: acorn.x < rx, barkPressed: true };
+        }
+
+        const badger = r.enemies.find((e) => e.kind === 'badger' && Math.abs(e.x - rx) < 280);
+        if (badger) {
+          const dx = badger.x - rx;
+          // 1. Wait until Badger is cleanly inside the 126px sonic ROAR range, then ROAR!
+          if (badger.state !== 'stunned') {
+            if (dx > 40 && dx < 122 && r.roy.barkCooldown <= 0) {
+              return { right: true, barkPressed: true };
+            }
+            if (dx < 75 && r.roy.onGround && badgerJumpCd <= 0) {
+              badgerJumpCd = 16;
+              return { right: true, jump: true, jumpPressed: true };
+            }
+            if (!r.roy.onGround) return { ...steerX(rx, badger.x, 4), jump: r.roy.vy < 0 };
+            return { right: dx > 118 };
+          }
+          // 2. Badger is STUNNED! Sprint & leap cleanly onto his head for Double-Stomp KO!
+          if (r.roy.onGround && badgerJumpCd <= 0 && Math.abs(dx) < 135) {
+            badgerJumpCd = 14;
+            return { ...steerX(rx, badger.x, 6), jump: true, jumpPressed: true };
+          }
+          if (!r.roy.onGround) {
+            return { ...steerX(rx, badger.x, 4), jump: r.roy.vy < 0 };
+          }
+          return steerX(rx, badger.x, 8);
+        }
+
+        // After Badger KO -> smash Cracked Brick (col 89) with ROAR and grab Heart Steak (col 91)!
+        const brick = r.bricks.find((b) => b.x > rx && b.x - rx < 115);
+        if (brick && r.roy.barkCooldown <= 0) {
+          return { right: true, barkPressed: true };
+        }
+        return { right: rx / 32 < 92.8 };
+      }
+    );
+
+    // =========================================================================
+    // CLIP 4A: STAGE 3 — SUNKEN BURROW: BELLY-CRAWL & CROUCH-ROAR! (4.4s = 264f)
+    // =========================================================================
+    eng.setTrailerScene({ stageIndex: 2, tx: 14.4, ty: 14, facing: 1, keepScore: true });
+    await runClip(
+      '4A SunkenBurrow',
+      264,
       {
         caption: 'NEW BIOME: SUNKEN BURROW!',
         sub: 'BELLY-CRAWL & CROUCH-ROAR THROUGH CRACKED WALLS',
         fadeIn: 12,
         fadeOut: 10,
-        captionStart: 10,
-        captionEnd: 220,
+        captionStart: 8,
+        captionEnd: 244,
       },
-      (_i, st) => {
-        const tx = st.royX / 32;
-        if (tx >= 19.3 && !crouchRoared1) {
-          crouchRoared1 = true;
-          return { down: true, right: true, barkPressed: true };
+      (_i, r) => {
+        const rx = r.roy.x;
+        const tx = rx / 32;
+        const inTunnel = tx >= 15.2 && tx <= 27.9;
+        // Smash any brick ahead inside tunnel with CROUCH-ROAR!
+        const brick = r.bricks.find((b) => b.x > rx && b.x - rx < 105);
+        if (brick && r.roy.barkCooldown <= 0) {
+          return { down: inTunnel, right: true, barkPressed: true };
         }
-        if (tx >= 25.0 && !crouchRoared2) {
-          crouchRoared2 = true;
-          return { down: true, right: true, barkPressed: true };
+        // Also CROUCH-ROAR any approaching Burly Badger right at the tunnel exit so he gets stunned!
+        const badger = r.enemies.find((e) => e.kind === 'badger' && Math.abs(e.x - rx) < 220);
+        if (badger) {
+          const dx = badger.x - rx;
+          if (badger.state !== 'stunned' && dx > 25 && dx < 170 && r.roy.barkCooldown <= 0) {
+            return { down: inTunnel, right: true, barkPressed: true };
+          }
+          if (inTunnel && badger.state !== 'stunned' && dx < 90) {
+            return { down: true, left: true }; // Back up safely inside burrow until ROAR ready!
+          }
+          if (!inTunnel && r.roy.onGround && Math.abs(dx) < 120) {
+            return { ...steerX(rx, badger.x, 8), jump: true, jumpPressed: true };
+          }
+          if (!inTunnel && !r.roy.onGround) {
+            return { ...steerX(rx, badger.x, 4), jump: r.roy.vy < 0 };
+          }
         }
-        if (tx >= 15.0 && tx <= 28.2) {
+        if (inTunnel) {
           return { down: true, right: true };
         }
         return { right: true };
       }
     );
 
-    // Part 4B: HOT CHILI SUPER TURBO RAMPAGE through Bricks & Badgers!
-    eng.setTrailerScene({ stageIndex: 2, tx: 185.0, ty: 14, facing: 1, keepScore: true });
+    // =========================================================================
+    // CLIP 4B: STAGE 3 — HOT-CHILI SUPER TURBO RAMPAGE! (4.6s = 276f)
+    // =========================================================================
+    eng.setTrailerScene({ stageIndex: 2, tx: 187.0, ty: 14, facing: 1, keepScore: true });
     await runClip(
-      252,
+      '4B ChiliTurbo',
+      276,
       {
         caption: 'HOT-CHILI SUPER TURBO MODE!',
-        sub: 'SMASH STRAIGHT THROUGH BRICKS, BADGERS & SPIKES',
+        sub: 'INVINCIBLE SPEED BLITZ THROUGH BRICKS & BADGERS',
         fadeIn: 10,
         fadeOut: 12,
-        captionStart: 12,
-        captionEnd: 234,
+        captionStart: 10,
+        captionEnd: 256,
       },
-      (i, st) => {
-        const tx = st.royX / 32;
-        const bark = i === 65 || i === 125;
-        const jmp = tx >= 206.5 && tx < 207.8;
-        return { right: true, barkPressed: bark, jump: jmp || tx >= 207.0, jumpPressed: jmp };
+      (i, r) => {
+        const tx = r.roy.x / 32;
+        const megaRoar = (i === 42 || i === 100) && r.roy.barkCooldown <= 0;
+        if (tx >= 207.2 && tx <= 209.0 && r.roy.onGround) {
+          return { right: true, jump: true, jumpPressed: true };
+        }
+        if (tx > 211.0 && !r.roy.onGround && r.roy.vy > 70 && r.roy.airJumpsLeft > 0) {
+          return { right: true, jump: true, jumpPressed: true };
+        }
+        if (tx > 210.5 && r.roy.onGround) {
+          return { right: true, jump: true, jumpPressed: true };
+        }
+        return { right: true, barkPressed: megaRoar, jump: !r.roy.onGround && r.roy.vy < 0 };
       }
     );
 
     // =========================================================================
-    // CLIP 5: STAGE 4 — BAKERY TOWN: STRIPED AWNINGS, BONE RING & BARRELS! (8.0s = 480 frames)
+    // CLIP 5A: STAGE 4 — BAKERY TOWN: 4-AWNING BONE RING + STAR BONE 1! (6.0s = 360f)
+    // Stomp Cat -> trigger Golden Bone Ring -> chain ALL 4 Striped Awnings
+    // (cols 19, 26, 33, 39) -> collect Ring Bones + grab STAR BONE 1 at col 45!!
     // =========================================================================
-    // Part 5A: Golden Bone Ring + 3 Chained Striped Shop Awnings!
-    eng.setTrailerScene({ stageIndex: 3, tx: 12.8, ty: 14, facing: 1, keepScore: true });
-    let ringJump = false;
+    eng.setTrailerScene({ stageIndex: 3, tx: 10.5, ty: 14, facing: 1, keepScore: true });
+    const awningCols = [19.5, 26.5, 33.5, 39.5];
+    let nextAwningIdx = 0;
+    let lastVy = 0;
     await runClip(
-      260,
+      '5A BakeryAwnings',
+      360,
       {
         caption: 'NEW BIOME: BAKERY TOWN!',
-        sub: 'CHAIN BOUNCY AWNINGS & TIMED GOLDEN BONE RINGS',
+        sub: 'CHAIN BOUNCY AWNINGS, BONE RINGS & STAR BONES',
         fadeIn: 12,
         fadeOut: 10,
         captionStart: 10,
-        captionEnd: 240,
+        captionEnd: 340,
       },
-      (i, st) => {
-        const tx = st.royX / 32;
-        if (!ringJump && tx >= 15.2) {
-          ringJump = true;
-          return { right: true, jump: true, jumpPressed: true };
+      (_i, r) => {
+        const rx = r.roy.x;
+        const ry = r.roy.y;
+        const tx = rx / 32;
+
+        // Detect exact awning bounce impulse (vy suddenly jumps up strongly!)
+        const justBounced = r.roy.vy < -440 && lastVy >= -120;
+        lastVy = r.roy.vy;
+        if (justBounced && nextAwningIdx < awningCols.length && Math.abs(tx - awningCols[nextAwningIdx]) < 2.6) {
+          nextAwningIdx++;
         }
-        // Subtle mid-air adjustments to keep chaining awnings cleanly across the plaza!
-        const dash = i === 155;
-        return { right: true, jump: i > 40 && i < 180, dashPressed: dash };
+
+        // 1. Stomp or ROAR-stun Alley Cat at col 12!
+        const cat = r.enemies.find((e) => e.kind === 'cat' && Math.abs(e.x - rx) < 140);
+        if (cat && tx < 15.0) {
+          const dx = cat.x - rx;
+          if (cat.state !== 'stunned' && dx > 25 && dx < 110 && r.roy.barkCooldown <= 0) {
+            return { right: true, barkPressed: true };
+          }
+          if (r.roy.onGround && dx > 0 && dx < 85) {
+            return { right: true, jump: true, jumpPressed: true };
+          }
+          if (!r.roy.onGround) return { ...steerX(rx, cat.x, 4), jump: r.roy.vy < 0 };
+        }
+
+        // 2. Leap straight through Golden Bone Ring (col 17.5, row 12.5) onto Awning 1 (col 19.5)!
+        const ring = r.boneRings[0];
+        if (ring && !ring.triggered && tx >= 14.5 && tx < 18.0) {
+          if (r.roy.onGround && tx >= 15.2) {
+            return { right: true, jump: true, jumpPressed: true };
+          }
+          if (!r.roy.onGround && ry > ring.y + 18 && r.roy.vy > 0 && r.roy.airJumpsLeft > 0) {
+            return { right: true, jump: true, jumpPressed: true };
+          }
+          return { right: true, jump: ry > ring.y };
+        }
+
+        // ROAR any buzzing Wasp near Roy mid-flight!
+        const wasp = r.enemies.find((e) => e.kind === 'wasp' && e.x > rx - 10 && e.x - rx < 125 && Math.abs(e.y - ry) < 72);
+        const barkWasp = Boolean(wasp) && r.roy.barkCooldown <= 0;
+
+        // 3. Precision air-steering onto Awnings 1 -> 2 -> 3 -> 4!
+        if (tx >= 16.5 && nextAwningIdx < awningCols.length) {
+          const targetX = awningCols[nextAwningIdx] * 32;
+          const distToTarget = targetX - rx;
+          const steer = steerX(rx, targetX, 8);
+          const needDash = !r.roy.onGround && distToTarget > 72 && r.roy.vy > -180 && r.roy.airDashReady;
+          const rescue = !r.roy.onGround && ry > 12.6 * 32 && r.roy.vy > 40 && r.roy.airJumpsLeft > 0;
+          return {
+            ...steer,
+            jump: r.roy.vy < 0 || rescue,
+            jumpPressed: rescue,
+            dashPressed: needDash,
+            barkPressed: barkWasp,
+          };
+        }
+
+        // 4. After Awning 4 launch -> soar right onto Café Terrace & grab STAR BONE 1 (col 45, row 4)!
+        const star = r.collectibles.find((c) => c.kind === 'star_bone');
+        if (star) {
+          const needSpin = !r.roy.onGround && ry > star.y + 12 && r.roy.vy > 10 && r.roy.airJumpsLeft > 0;
+          const needDash = !r.roy.onGround && Math.abs(ry - star.y) < 46 && star.x - rx > 36 && r.roy.airDashReady && r.roy.vy > -60;
+          return {
+            ...steerX(rx, star.x, 6),
+            jump: r.roy.vy < 0 || needSpin,
+            jumpPressed: needSpin,
+            dashPressed: needDash,
+            barkPressed: barkWasp,
+          };
+        }
+        return { right: tx < 47, barkPressed: barkWasp };
       }
     );
 
-    // Part 5B: Barrel Alley — Rolling Oak Barrels & Acorn Squirrels!
-    eng.setTrailerScene({ stageIndex: 3, tx: 65.5, ty: 13, facing: 1, keepScore: true });
+    // =========================================================================
+    // CLIP 5B: STAGE 4 — BARREL ALLEY: DODGE & ROAR-SMASH ROLLING BARRELS! (3.8s = 228f)
+    // =========================================================================
+    eng.setTrailerScene({ stageIndex: 3, tx: 63.0, ty: 13, facing: 1, keepScore: true });
+    let jumpedBarrelOnce = false;
+    let barrelJumpCd = 0;
     await runClip(
-      220,
+      '5B BarrelAlley',
+      228,
       {
         caption: 'ROLLING BARRELS & ACORN SQUIRRELS!',
-        sub: 'JUMP OR ROAR-SMASH TUMBLING OAK BARRELS',
+        sub: 'LEAP OVER OR ROAR-SMASH TUMBLING OAK BARRELS',
         fadeIn: 10,
         fadeOut: 12,
-        captionStart: 10,
-        captionEnd: 200,
+        captionStart: 8,
+        captionEnd: 208,
       },
-      (i, st) => {
-        const tx = st.royX / 32;
-        const jmp = i === 32 || i === 98 || (tx > 68 && tx < 69.2) || (tx > 75 && tx < 76.2);
-        const bark = i === 60 || i === 128 || i === 172;
-        return { right: i > 15 && tx < 80, jump: jmp, jumpPressed: jmp, barkPressed: bark };
-      }
-    );
+      (_i, r) => {
+        const rx = r.roy.x;
+        const tx = rx / 32;
+        if (barrelJumpCd > 0) barrelJumpCd--;
 
-    // =========================================================================
-    // CLIP 6: STAGE 5 — STARLIGHT ROOFS: CHIMNEY STEAM UPDRAFTS! (6.0s = 360 frames)
-    // =========================================================================
-    eng.setTrailerScene({ stageIndex: 4, tx: 14.2, ty: 14, facing: 1, keepScore: true });
-    let jumpedIntoUpdraft = false;
-    let airDashed = false;
-    await runClip(
-      360,
-      {
-        caption: 'STARLIGHT ROOFS & STEAM UPDRAFTS!',
-        sub: '65+ SCREENS OF MULTI-ACT PLATFORMING',
-        fadeIn: 12,
-        fadeOut: 16,
-        captionStart: 12,
-        captionEnd: 335,
-      },
-      (i, st) => {
-        const tx = st.royX / 32;
-        const ty = st.royY / 32;
-        if (!jumpedIntoUpdraft && tx >= 17.0) {
-          jumpedIntoUpdraft = true;
+        // 1. Detect incoming Rolling Oak Barrel early! Jump #1 cleanly, ROAR-SMASH #2!
+        const barrel = r.barrels.find((b) => b.x > rx - 14 && b.x - rx < 155);
+        if (barrel) {
+          const dx = barrel.x - rx;
+          if (!jumpedBarrelOnce && dx < 95 && r.roy.onGround && barrelJumpCd <= 0) {
+            jumpedBarrelOnce = true;
+            barrelJumpCd = 18;
+            return { right: true, jump: true, jumpPressed: true };
+          }
+          if (jumpedBarrelOnce && dx > 32 && dx < 145 && r.roy.barkCooldown <= 0) {
+            return { right: true, barkPressed: true };
+          }
+          if (dx < 82 && r.roy.onGround && barrelJumpCd <= 0) {
+            barrelJumpCd = 18;
+            return { right: true, jump: true, jumpPressed: true };
+          }
+        }
+
+        // 2. Deflect incoming acorns!
+        const acorn = r.enemyProjectiles.find((p) => !p.reflected && p.x > rx && p.x - rx < 120);
+        if (acorn && r.roy.barkCooldown <= 0) return { right: true, barkPressed: true };
+
+        // 3. ROAR-stun Cat (col 65) & flip Hedgehog (col 72) early, then cleanly jump/stomp!
+        const threat = r.enemies.find((e) => (e.kind === 'cat' || e.kind === 'hedgehog') && e.x > rx - 10 && e.x - rx < 145);
+        if (threat) {
+          const dx = threat.x - rx;
+          if (threat.state !== 'stunned' && dx > 35 && dx < 140 && r.roy.barkCooldown <= 0) {
+            return { right: true, barkPressed: true };
+          }
+          if (r.roy.onGround && dx < 90 && barrelJumpCd <= 0) {
+            barrelJumpCd = 16;
+            return { right: true, jump: true, jumpPressed: true };
+          }
+          if (!r.roy.onGround && threat.kind === 'cat' && Math.abs(dx) < 55) {
+            return { ...steerX(rx, threat.x, 4), jump: r.roy.vy < 0 };
+          }
+        }
+
+        // 4. Hop cleanly up stepped cobblestone risers at col 69 and col 76!
+        if (((tx >= 67.6 && tx <= 69.2) || (tx >= 74.6 && tx <= 76.2)) && r.roy.onGround && barrelJumpCd <= 0) {
+          barrelJumpCd = 14;
           return { right: true, jump: true, jumpPressed: true };
         }
-        // Ride updraft high, then glide right onto upper roof ledges & dash!
-        if (tx >= 19.0 && tx <= 23.2 && ty > 6.5) {
-          return { right: tx < 21.0, jump: true };
-        }
-        if (!airDashed && tx >= 27.5 && i > 180) {
-          airDashed = true;
-          return { right: true, dashPressed: true };
-        }
-        const roar = i === 150 || i === 250;
-        const spin = i === 210;
-        return { right: true, jump: ty > 9.5 || spin, jumpPressed: spin, barkPressed: roar };
+        return { right: tx < 80.5, jump: !r.roy.onGround && r.roy.vy < 0 };
       }
     );
 
-    // Record exact frame index where Boss Showdown music crossfade starts!
+    // =========================================================================
+    // CLIP 6: STAGE 5 — STARLIGHT ROOFS: UPDRAFT FLIGHT + WASP ROAR-KO + STAR BONE 1! (5.6s = 336f)
+    // =========================================================================
+    eng.setTrailerScene({ stageIndex: 4, tx: 11.2, ty: 14, facing: 1, keepScore: true });
+    await runClip(
+      '6 StarlightRoofs',
+      336,
+      {
+        caption: 'STARLIGHT ROOFS & STEAM UPDRAFTS!',
+        sub: 'SOAR INTO THE MOONLIT SKY FOR STAR BONES',
+        fadeIn: 12,
+        fadeOut: 14,
+        captionStart: 10,
+        captionEnd: 312,
+      },
+      (_i, r) => {
+        const rx = r.roy.x;
+        const ry = r.roy.y;
+        const tx = rx / 32;
+        const ty = ry / 32;
+
+        // 1. ROAR-stun Cat (col 13) & Flip Hedgehog (col 16), then leap cleanly into Bone Ring + Updraft!
+        const groundThreat = r.enemies.find((e) => (e.kind === 'cat' || e.kind === 'hedgehog') && e.x > rx - 6 && e.x - rx < 115);
+        if (groundThreat && tx < 17.5) {
+          const dx = groundThreat.x - rx;
+          if (groundThreat.state !== 'stunned' && dx > 25 && dx < 110 && r.roy.barkCooldown <= 0) {
+            return { right: true, barkPressed: true };
+          }
+          if (r.roy.onGround && dx < 72) {
+            return { right: true, jump: true, jumpPressed: true };
+          }
+        }
+
+        // 2. Leap through Bone Ring (col 17) into Chimney Steam Updraft (cols 19..23)!
+        if (tx >= 16.5 && tx < 19.2 && r.roy.onGround) {
+          return { right: true, jump: true, jumpPressed: true };
+        }
+
+        // 3. Inside updraft column (cols 19..23.5): hover/climb straight up to ty <= 5.6!
+        if (tx >= 18.8 && tx <= 23.6 && ty > 5.6) {
+          const wasp = r.enemies.find((e) => e.kind === 'wasp' && Math.abs(e.y - ry) < 60 && Math.abs(e.x - rx) < 130);
+          return {
+            ...steerX(rx, 21.3 * 32, 14),
+            jump: true,
+            barkPressed: Boolean(wasp) && r.roy.barkCooldown <= 0,
+          };
+        }
+
+        // 4. Once high (ty <= 6.5) -> fly right directly to STAR BONE 1 (col 31, row 4)!
+        const star = r.collectibles.find((c) => c.kind === 'star_bone');
+        const airThreat = r.enemies.find((e) => (e.kind === 'wasp' || e.kind === 'crow') && e.x > rx - 10 && e.x - rx < 120 && Math.abs(e.y - ry) < 60);
+        const barkAir = Boolean(airThreat) && r.roy.barkCooldown <= 0;
+        if (star && tx >= 21.0) {
+          const needSpin = !r.roy.onGround && ry > star.y + 12 && r.roy.vy > 10 && r.roy.airJumpsLeft > 0;
+          const needDash = !r.roy.onGround && Math.abs(ry - star.y) < 40 && star.x - rx > 45 && r.roy.airDashReady && r.roy.vy > -60;
+          if (r.roy.onGround && tx >= 24.0 && tx <= 29.5) {
+            return { right: true, jump: true, jumpPressed: true, barkPressed: barkAir };
+          }
+          return {
+            ...steerX(rx, star.x, 6),
+            jump: r.roy.vy < 0 || needSpin,
+            jumpPressed: needSpin,
+            dashPressed: needDash,
+            barkPressed: barkAir,
+          };
+        }
+        return { right: true, jump: !r.roy.onGround && r.roy.vy < 0, barkPressed: barkAir };
+      }
+    );
+
     const bossMusicFrame = frameIdx;
 
     // =========================================================================
-    // CLIP 7: STAGE 6 — KING RACCOON BOSS DUEL + VICTORY DANCE + END CARD (9.5s = 570 frames)
+    // CLIP 7: STAGE 6 — KING RACCOON'S ROOF ZERO-DAMAGE BOSS MASTERCLASS! (7.0s = 420f)
+    // ROAR rattle crown -> STOMP #1 -> deflect trash-lid projectile / dodge shockwave ->
+    // ROAR rattle crown -> STOMP #2! Zero damage taken!
     // =========================================================================
     eng.setTrailerScene({ stageIndex: 5, tx: 4.5, ty: 12, facing: 1, keepScore: true });
+    let bossJumpCd = 0;
     await runClip(
-      290,
+      '7 KingRaccoonBoss',
+      420,
       {
         caption: 'FINAL BOSS: KING RACCOON!',
         sub: 'RATTLE HIS CROWN, DEFLECT PROJECTILES & STOMP TO WIN',
         fadeIn: 14,
         fadeOut: 14,
         captionStart: 10,
-        captionEnd: 270,
+        captionEnd: 396,
       },
-      (i, st) => {
-        const tx = st.royX / 32;
-        // 1. Run to center dig mound (col 8), ROAR to rattle King Raccoon's crown!
-        if (i < 34) return { right: tx < 8.4 };
-        if (i === 34) return { right: true, barkPressed: true };
-        // 2. Leap right and spin-stomp stunned King Raccoon!
-        if (i >= 46 && i < 82) return { right: tx < 14.5, jump: true, jumpPressed: i === 46 || i === 62 };
-        // 3. Retreat cleanly left onto spring pad & bounce up onto the high roof ledge!
-        if (i >= 82 && i < 125) return { left: tx > 2.2 };
-        if (i >= 125 && i < 160) return { right: tx < 8.0, jump: i === 130, jumpPressed: i === 130 };
-        // 4. Fire dramatic second ROAR from mid-arena & spring leap over shockwave!
-        if (i === 162) return { right: true, barkPressed: true };
-        if (i >= 175 && i < 215) return { right: tx < 13.0, jump: i === 182 || i === 196, jumpPressed: i === 182 || i === 196 };
-        if (i >= 215 && i < 250) return { left: tx > 6.5 };
-        if (i === 252) return { right: true, barkPressed: true };
-        return { right: tx < 9.5 };
+      (_i, r) => {
+        const rx = r.roy.x;
+        const ry = r.roy.y;
+        const boss = r.boss;
+        if (bossJumpCd > 0) bossJumpCd--;
+        if (!boss) return {};
+
+        const dx = boss.x - rx;
+        const dist = Math.abs(dx);
+        const faceBoss = dx >= 0 ? { right: true } : { left: true };
+
+        // 1. Priority #1: Jump cleanly over any approaching ground shockwave!
+        const sw = boss.shockwaves.find((s) => Math.abs(s.x - rx) < 92 && Math.sign(s.vx) === Math.sign(rx - s.x));
+        if (sw) {
+          if (r.roy.onGround && bossJumpCd <= 0) {
+            bossJumpCd = 16;
+            return { ...faceBoss, jump: true, jumpPressed: true };
+          }
+          return { ...faceBoss, jump: true };
+        }
+
+        // 2. Priority #2: ROAR-DEFLECT any incoming unreflected boss trash-can lid projectile!
+        const proj = boss.projectiles.find((p) => !p.reflected && Math.abs(p.x - rx) < 135 && Math.abs(p.y - (ry - 24)) < 58);
+        if (proj) {
+          const faceProj = proj.x >= rx ? { right: true } : { left: true };
+          if (r.roy.barkCooldown <= 0) {
+            return { ...faceProj, barkPressed: true };
+          }
+          if (r.roy.onGround && Math.abs(proj.x - rx) < 75) {
+            return { ...faceProj, jump: true, jumpPressed: true };
+          }
+        }
+
+        // 3. Priority #3: When King Raccoon is STUNNED, immediately leap & air-steer dead-center onto his head for a STOMP!
+        if (boss.state === 'stunned' && boss.invulnTimer <= 0) {
+          if (r.roy.onGround && bossJumpCd <= 0) {
+            bossJumpCd = 14;
+            return { ...steerX(rx, boss.x, 8), jump: true, jumpPressed: true };
+          }
+          if (!r.roy.onGround) {
+            const needSpin = ry > boss.y - 68 && r.roy.vy > 0 && dist > 38 && r.roy.airJumpsLeft > 0;
+            return { ...steerX(rx, boss.x, 4), jump: r.roy.vy < 0 || needSpin, jumpPressed: needSpin };
+          }
+        }
+
+        // 4. Priority #4: If King Raccoon is hurt/invuln/jumping/slamming, keep tight ready spacing!
+        if (boss.state === 'hurt' || boss.invulnTimer > 0 || boss.state === 'jump' || boss.state === 'slam') {
+          const safeX = boss.x > 320 ? 220 : 420;
+          if (dist < 100 && r.roy.onGround && bossJumpCd <= 0) {
+            bossJumpCd = 16;
+            return { ...steerX(rx, safeX, 12), jump: true, jumpPressed: true };
+          }
+          return steerX(rx, safeX, 14);
+        }
+
+        // 5. Priority #5: When King Raccoon is strutting/winding up, get into ROAR range and RATTLE HIS CROWN!
+        if ((boss.state === 'strut' || boss.state === 'windup') && dist < 210 && dist > 74 && r.roy.barkCooldown <= 0) {
+          return { ...faceBoss, barkPressed: true };
+        }
+        if (dist <= 74) {
+          const away = dx >= 0 ? { left: true } : { right: true };
+          return { ...away, jump: r.roy.onGround, jumpPressed: r.roy.onGround };
+        }
+        const idealX = boss.x > 320 ? boss.x - 135 : boss.x + 135;
+        return steerX(rx, idealX, 14);
       }
     );
 
-    // Victory Celebration Screen showing Roy's ecstatic `dog_victory` ear-flap dance!
+    // =========================================================================
+    // CLIP 8: VICTORY CELEBRATION + ANIMATED PLAY NOW END CARD (4.5s = 270f)
+    // =========================================================================
     eng.setTrailerScene({ mode: 'victory' });
-    await runClip(135, { fadeIn: 12, fadeOut: 8 }, () => ({}));
+    await runClip('8A Victory', 120, { fadeIn: 10, fadeOut: 8 }, () => ({}));
+    await runClip('8B EndCard', 150, { fadeIn: 8, fadeOut: 22, endCard: true }, () => ({}));
 
-    // Final Punchy Pixel End Card ("ROARING ROY — PLAY NOW!")
-    await runClip(150, { fadeIn: 8, fadeOut: 22, endCard: true }, () => ({}));
+    return { bossMusicFrame, report };
+  }, DRY_RUN);
 
-    return bossMusicFrame;
-  });
+  console.log('\n=== TRAILER TAS SCORECARD ===');
+  let totalHits = 0;
+  for (const row of result.report) {
+    totalHits += row.hits;
+    console.log(
+      `${row.label.padEnd(18)} | ${(row.frames / FPS).toFixed(1)}s | hp:${row.hp.padEnd(4)} hits:${row.hits} | KO:${row.ko} brk:${row.bricks} crt:${row.crates} dig:${row.digs} | star:${row.stars} ring:${row.ring.padEnd(5)} boss:${row.bossHp.padEnd(6)} | combo:${row.maxCombo} score:${row.score} end:(${row.endTx},${row.endTy})`
+    );
+  }
+  console.log(`TOTAL HITS TAKEN ACROSS ENTIRE TRAILER: ${totalHits}\n`);
 
-  console.log(`[trailer] Captured ${totalFrames} crisp 640x480 frames (${(totalFrames / FPS).toFixed(2)}s). Boss cut at ${(bossStartFrame / FPS).toFixed(2)}s.`);
-
-  // 5. Close ffmpeg stdin and wait for video encoding to finish
-  ff.stdin.end();
-  await new Promise((resolve, reject) => {
-    ff.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`ffmpeg encode exited ${code}:\n${ffStderr.slice(-1200)}`));
+  if (ff) {
+    ff.stdin.end();
+    await new Promise((resolve, reject) => {
+      ff.on('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(`ffmpeg encode exited ${code}:\n${ffStderr.slice(-1200)}`));
+      });
     });
-  });
+  }
 
   await browser.close();
   server.close();
 
-  // 6. Mux real Scenario chiptune BGM (adventure_bgm.mp3 -> seamless crossfade -> boss_bgm.mp3)!
+  if (DRY_RUN) {
+    console.log('[trailer] Dry-run complete!');
+    return;
+  }
+
   const totalSec = totalFrames / FPS;
-  const bossSec = bossStartFrame / FPS;
+  const bossSec = result.bossMusicFrame / FPS;
   const advBg = path.join(ROOT, 'public/assets/audio/adventure_bgm.mp3');
   const bossBg = path.join(ROOT, 'public/assets/audio/boss_bgm.mp3');
   const fadeOutStart = Math.max(0, totalSec - 1.6);

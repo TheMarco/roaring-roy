@@ -216,6 +216,88 @@ export class RoaringRoyEngine {
     };
   }
 
+  /** Live telemetry snapshot used by scripts/render_trailer.mjs for zero-damage pro TAS play. */
+  public getWorldRadar() {
+    const w = this.world;
+    const r = this.roy;
+    return {
+      mode: this.mode,
+      score: this.score,
+      bones: this.bones,
+      combo: this.comboCount,
+      stars: [...this.starsCollected],
+      roy: {
+        x: r.x,
+        y: r.y,
+        vx: r.vx,
+        vy: r.vy,
+        hp: r.hp,
+        onGround: r.onGround,
+        facing: r.facing,
+        crouching: r.crouching,
+        chiliTimer: r.chiliTimer,
+        barkCooldown: r.barkCooldown,
+        hurtTimer: r.hurtTimer,
+        airJumpsLeft: r.airJumpsLeft,
+        airDashReady: r.airDashReady,
+        visual: r.getVisualState(),
+      },
+      enemies: (w?.enemies ?? []).filter((e) => e.alive).map((e) => ({
+        id: e.id,
+        kind: e.kind,
+        x: e.x,
+        y: e.y,
+        vx: e.vx,
+        state: e.state,
+        hp: e.hp,
+      })),
+      barrels: (w?.barrels ?? []).filter((b) => b.alive).map((b) => ({
+        x: b.x,
+        y: b.y,
+        vx: b.vx,
+      })),
+      enemyProjectiles: (w?.enemyProjectiles ?? []).map((p) => ({
+        x: p.x,
+        y: p.y,
+        vx: p.vx,
+        reflected: p.reflected,
+      })),
+      crates: (w?.crates ?? []).filter((c) => !c.broken).map((c) => ({ x: c.x + c.w / 2, y: c.y + c.h / 2 })),
+      bricks: (w?.breakableWalls ?? []).filter((b) => !b.broken).map((b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 })),
+      digMounds: (w?.digMounds ?? []).filter((d) => !d.dug).map((d) => ({ x: d.x, y: d.y })),
+      springs: (w?.springs ?? []).map((s) => ({ kind: s.kind, x: s.x + s.w / 2, y: s.y })),
+      boneRings: (w?.boneRings ?? []).map((br) => ({
+        id: br.id,
+        x: br.x,
+        y: br.y,
+        triggered: br.triggered,
+        completed: br.completed,
+        collected: br.collectedCount,
+      })),
+      collectibles: (w?.collectibles ?? [])
+        .filter((c) => !c.collected)
+        .map((c) => ({ kind: c.kind, x: c.x, y: c.baseY })),
+      boss: w?.boss
+        ? {
+            x: w.boss.x,
+            y: w.boss.y,
+            hp: w.boss.hp,
+            maxHp: w.boss.maxHp,
+            phase: w.boss.phase,
+            state: w.boss.state,
+            invulnTimer: w.boss.invulnTimer,
+            projectiles: w.boss.projectiles.map((p) => ({
+              x: p.x,
+              y: p.y,
+              vx: p.vx,
+              reflected: p.reflected,
+            })),
+            shockwaves: w.boss.shockwaves.map((sw) => ({ x: sw.x, y: sw.y, vx: sw.vx })),
+          }
+        : null,
+    };
+  }
+
   public jumpToStage(idx: number) {
     const clamped = Math.max(0, Math.min(LEVELS.length - 1, idx));
     this.startStage(clamped, clamped === 0);
@@ -1273,6 +1355,15 @@ export class RoaringRoyEngine {
       e.animTime += dt;
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
       if (e.hurtFlash > 0) e.hurtFlash = Math.max(0, e.hurtFlash - dt);
+      if ((e.turnCooldown ?? 0) > 0) e.turnCooldown = Math.max(0, (e.turnCooldown ?? 0) - dt);
+
+      const flipFacing = (newDir?: 1 | -1) => {
+        const target = newDir ?? ((e.facing * -1) as 1 | -1);
+        if (target === e.facing) return;
+        if ((e.turnCooldown ?? 0) > 0) return;
+        e.facing = target;
+        e.turnCooldown = 0.28;
+      };
 
       const dx = this.roy.x - e.x;
       const dy = this.roy.y - e.y;
@@ -1282,26 +1373,50 @@ export class RoaringRoyEngine {
           e.stateTimer -= dt;
           e.vx *= Math.pow(0.06, dt);
           e.vy = Math.min(500, e.vy + 1000 * dt);
-          e.x += e.vx * dt;
+          const nx = e.x + e.vx * dt;
+          const dir = Math.sign(e.vx) || e.facing;
+          if (
+            !world.isSolidTile(Math.floor((nx + dir * 20) / TILE), Math.floor((e.y - 12) / TILE)) &&
+            world.hasGroundSupport(nx + dir * 16, e.homeY)
+          ) {
+            e.x = nx;
+          } else {
+            e.vx = 0;
+          }
           e.y = Math.min(e.homeY, e.y + e.vy * dt);
           if (e.stateTimer <= 0) e.state = 'patrol';
         } else if (e.state === 'attack') {
           e.stateTimer -= dt;
-          e.x += e.vx * dt;
+          const nx = e.x + e.vx * dt;
+          const dir = Math.sign(e.vx) || e.facing;
+          if (
+            !world.isSolidTile(Math.floor((nx + dir * 20) / TILE), Math.floor((e.y - 12) / TILE)) &&
+            world.hasGroundSupport(nx + dir * 18, e.y)
+          ) {
+            e.x = nx;
+          } else {
+            e.vx = 0;
+          }
           e.vx *= Math.pow(0.18, dt);
           if (e.stateTimer <= 0) {
             e.state = 'patrol';
             e.attackCooldown = 1.2;
           }
         } else {
-          const nextX = e.x + e.facing * 62 * dt;
-          const blockedWall = world.isSolidTile(Math.floor((nextX + e.facing * 20) / TILE), Math.floor((e.y - 12) / TILE));
-          const hasFloor = world.hasGroundSupport(nextX + e.facing * 18, e.y);
-          if (nextX < e.patrolMinX || nextX > e.patrolMaxX || blockedWall || !hasFloor) {
-            e.facing = (e.facing * -1) as 1 | -1;
-          } else e.x = nextX;
+          const canMove = (dir: 1 | -1) => {
+            const tx = e.x + dir * 62 * dt;
+            const outOfBounds = (dir < 0 && tx < e.patrolMinX) || (dir > 0 && tx > e.patrolMaxX);
+            const blockedWall = world.isSolidTile(Math.floor((tx + dir * 20) / TILE), Math.floor((e.y - 12) / TILE));
+            const hasFloor = world.hasGroundSupport(tx + dir * 18, e.y);
+            return !outOfBounds && !blockedWall && hasFloor;
+          };
+          if (canMove(e.facing)) {
+            e.x += e.facing * 62 * dt;
+          } else if (canMove((e.facing * -1) as 1 | -1)) {
+            flipFacing();
+          }
           if (e.attackCooldown <= 0 && Math.abs(dx) < 88 && Math.abs(dy) < 38) {
-            e.facing = dx >= 0 ? 1 : -1;
+            if (Math.abs(dx) > 14) flipFacing(dx >= 0 ? 1 : -1);
             e.state = 'attack';
             e.stateTimer = 0.56;
             e.animTime = 0;
@@ -1313,7 +1428,16 @@ export class RoaringRoyEngine {
           e.stateTimer -= dt;
           e.vx *= Math.pow(0.05, dt);
           e.vy = Math.min(500, e.vy + 1000 * dt);
-          e.x += e.vx * dt;
+          const nx = e.x + e.vx * dt;
+          const dir = Math.sign(e.vx) || e.facing;
+          if (
+            !world.isSolidTile(Math.floor((nx + dir * 16) / TILE), Math.floor((e.y - 10) / TILE)) &&
+            world.hasGroundSupport(nx + dir * 14, e.homeY)
+          ) {
+            e.x = nx;
+          } else {
+            e.vx = 0;
+          }
           e.y = Math.min(e.homeY, e.y + e.vy * dt);
           if (e.stateTimer <= 0) e.state = 'patrol';
         } else if (e.state === 'curled') {
@@ -1324,12 +1448,18 @@ export class RoaringRoyEngine {
             e.state = 'curled';
             e.stateTimer = 0.7;
           } else {
-            const nextX = e.x + e.facing * 44 * dt;
-            const blocked = world.isSolidTile(Math.floor((nextX + e.facing * 16) / TILE), Math.floor((e.y - 10) / TILE));
-            const floor = world.hasGroundSupport(nextX + e.facing * 14, e.y);
-            if (nextX < e.patrolMinX || nextX > e.patrolMaxX || blocked || !floor) {
-              e.facing = (e.facing * -1) as 1 | -1;
-            } else e.x = nextX;
+            const canMove = (dir: 1 | -1) => {
+              const tx = e.x + dir * 44 * dt;
+              const outOfBounds = (dir < 0 && tx < e.patrolMinX) || (dir > 0 && tx > e.patrolMaxX);
+              const blocked = world.isSolidTile(Math.floor((tx + dir * 16) / TILE), Math.floor((e.y - 10) / TILE));
+              const floor = world.hasGroundSupport(tx + dir * 14, e.y);
+              return !outOfBounds && !blocked && floor;
+            };
+            if (canMove(e.facing)) {
+              e.x += e.facing * 44 * dt;
+            } else if (canMove((e.facing * -1) as 1 | -1)) {
+              flipFacing();
+            }
           }
         }
       } else if (e.kind === 'crow') {
@@ -1386,7 +1516,7 @@ export class RoaringRoyEngine {
           }
           if (e.stateTimer <= 0) e.state = 'patrol';
         } else {
-          e.facing = dx >= 0 ? 1 : -1;
+          if (Math.abs(dx) > 16) flipFacing(dx >= 0 ? 1 : -1);
           if (e.attackCooldown <= 0 && Math.abs(dx) < 270 && Math.abs(dy) < 130) {
             e.state = 'attack';
             e.stateTimer = 0.72;
@@ -1399,7 +1529,16 @@ export class RoaringRoyEngine {
           e.stateTimer -= dt;
           e.vx *= Math.pow(0.06, dt);
           e.vy = Math.min(500, e.vy + 1000 * dt);
-          e.x += e.vx * dt;
+          const nx = e.x + e.vx * dt;
+          const dir = Math.sign(e.vx) || e.facing;
+          if (
+            !world.isSolidTile(Math.floor((nx + dir * 24) / TILE), Math.floor((e.y - 14) / TILE)) &&
+            world.hasGroundSupport(nx + dir * 20, e.homeY)
+          ) {
+            e.x = nx;
+          } else {
+            e.vx = 0;
+          }
           e.y = Math.min(e.homeY, e.y + e.vy * dt);
           if (e.stateTimer <= 0) e.state = 'patrol';
         } else if (e.state === 'charge') {
@@ -1419,14 +1558,20 @@ export class RoaringRoyEngine {
             e.x = nextX;
           }
         } else {
-          const nextX = e.x + e.facing * 52 * dt;
-          const blocked = world.isSolidTile(Math.floor((nextX + e.facing * 24) / TILE), Math.floor((e.y - 14) / TILE));
-          const floor = world.hasGroundSupport(nextX + e.facing * 22, e.y);
-          if (nextX < e.patrolMinX || nextX > e.patrolMaxX || blocked || !floor) {
-            e.facing = (e.facing * -1) as 1 | -1;
-          } else e.x = nextX;
+          const canMove = (dir: 1 | -1) => {
+            const tx = e.x + dir * 52 * dt;
+            const outOfBounds = (dir < 0 && tx < e.patrolMinX) || (dir > 0 && tx > e.patrolMaxX);
+            const blocked = world.isSolidTile(Math.floor((tx + dir * 24) / TILE), Math.floor((e.y - 14) / TILE));
+            const floor = world.hasGroundSupport(tx + dir * 22, e.y);
+            return !outOfBounds && !blocked && floor;
+          };
+          if (canMove(e.facing)) {
+            e.x += e.facing * 52 * dt;
+          } else if (canMove((e.facing * -1) as 1 | -1)) {
+            flipFacing();
+          }
           if (e.attackCooldown <= 0 && Math.abs(dx) < 175 && Math.abs(dy) < 42) {
-            e.facing = dx >= 0 ? 1 : -1;
+            if (Math.abs(dx) > 14) flipFacing(dx >= 0 ? 1 : -1);
             e.state = 'charge';
             e.stateTimer = 1.25;
             this.audio.playBadgerCharge();
@@ -1444,9 +1589,10 @@ export class RoaringRoyEngine {
         } else {
           e.x = e.homeX + Math.sin(e.animTime * 1.9) * 68;
           e.y = e.homeY + Math.sin(e.animTime * 3.8) * 20;
-          e.facing = Math.cos(e.animTime * 1.9) >= 0 ? 1 : -1;
+          const cosV = Math.cos(e.animTime * 1.9);
+          if (Math.abs(cosV) > 0.15) flipFacing(cosV >= 0 ? 1 : -1);
           if (e.attackCooldown <= 0 && Math.abs(dx) < 190 && Math.abs(dy) < 36) {
-            e.facing = dx >= 0 ? 1 : -1;
+            if (Math.abs(dx) > 14) flipFacing(dx >= 0 ? 1 : -1);
             e.state = 'charge';
             e.stateTimer = 0.72;
           }
@@ -1460,7 +1606,7 @@ export class RoaringRoyEngine {
           if (e.stateTimer <= 0) e.state = 'patrol';
         } else if (e.state === 'patrol') {
           e.stateTimer -= dt;
-          e.facing = dx >= 0 ? 1 : -1;
+          if (Math.abs(dx) > 16) flipFacing(dx >= 0 ? 1 : -1);
           if (e.stateTimer <= 0) {
             e.state = 'crouch';
             e.stateTimer = 0.34;
@@ -1660,7 +1806,7 @@ export class RoaringRoyEngine {
         this.spawnText(b.x, b.y - 84, 'MY MEGA-BONE!', '#ff9d66');
       }
     } else if (b.state === 'strut') {
-      b.facing = this.roy.x < b.x ? -1 : 1;
+      if (Math.abs(this.roy.x - b.x) > 18) b.facing = this.roy.x < b.x ? -1 : 1;
       b.vx = b.facing * 72 * speedMult;
       b.x = Math.max(b.arenaLeft + 24, Math.min(b.arenaRight - 24, b.x + b.vx * dt));
       b.stateTimer -= dt;

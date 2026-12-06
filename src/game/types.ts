@@ -265,6 +265,7 @@ export interface Enemy {
   animTime: number;
   attackCooldown: number;
   hurtFlash: number;
+  turnCooldown?: number;
 }
 
 export interface EnemyProjectile {
