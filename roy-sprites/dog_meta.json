@@ -1,0 +1,311 @@
+{
+ "name": "dog",
+ "cell": [
+  127,
+  76
+ ],
+ "anchor": [
+  63,
+  73
+ ],
+ "height": 40,
+ "palette": 32,
+ "box": [
+  -8,
+  208,
+  968,
+  791
+ ],
+ "scale": 0.1302,
+ "cycles": {
+  "idle": {
+   "frames": 8,
+   "fps": 7.3,
+   "mode": "loop",
+   "window": {
+    "start": 42,
+    "length": 33,
+    "mode": "loop",
+    "seam_over_baseline": 0.512,
+    "seam": 0.15,
+    "baseline": 0.3,
+    "indices": [
+     42,
+     46,
+     50,
+     54,
+     58,
+     63,
+     67,
+     71
+    ],
+    "fps": 7.3,
+    "dropped": []
+   }
+  },
+  "walk": {
+   "frames": 8,
+   "fps": 12.6,
+   "mode": "loop",
+   "window": {
+    "start": 59,
+    "length": 19,
+    "mode": "loop",
+    "seam_over_baseline": 0.084,
+    "seam": 0.17,
+    "baseline": 2.02,
+    "indices": [
+     59,
+     61,
+     64,
+     66,
+     69,
+     71,
+     73,
+     76
+    ],
+    "fps": 12.6,
+    "dropped": []
+   }
+  },
+  "run": {
+   "frames": 8,
+   "fps": 10.0,
+   "mode": "loop",
+   "window": {
+    "start": 54,
+    "length": 24,
+    "mode": "loop",
+    "seam_over_baseline": 0.04,
+    "seam": 0.26,
+    "baseline": 6.68,
+    "indices": [
+     54,
+     57,
+     60,
+     63,
+     66,
+     69,
+     72,
+     75
+    ],
+    "fps": 10.0,
+    "dropped": []
+   }
+  },
+  "crouch": {
+   "frames": 8,
+   "fps": 8.0,
+   "mode": "attack",
+   "window": {
+    "start": 9,
+    "length": 37,
+    "mode": "active-window",
+    "indices": [
+     9,
+     14,
+     19,
+     24,
+     30,
+     35,
+     40,
+     45
+    ],
+    "fps": 8.0,
+    "dropped": []
+   }
+  },
+  "bark": {
+   "frames": 6,
+   "fps": 8.0,
+   "mode": "attack",
+   "window": {
+    "start": 11,
+    "length": 48,
+    "mode": "active-window",
+    "indices": [
+     11,
+     20,
+     30,
+     39,
+     49,
+     58
+    ],
+    "fps": 8.0,
+    "dropped": []
+   }
+  },
+  "pounce": {
+   "frames": 12,
+   "fps": 8.0,
+   "mode": "attack",
+   "window": {
+    "start": 14,
+    "length": 59,
+    "mode": "active-window",
+    "indices": [
+     14,
+     19,
+     25,
+     30,
+     35,
+     40,
+     46,
+     51,
+     56,
+     61,
+     67,
+     72
+    ],
+    "fps": 8.0,
+    "dropped": []
+   }
+  },
+  "hurt": {
+   "frames": 6,
+   "fps": 8.0,
+   "mode": "attack",
+   "window": {
+    "start": 17,
+    "length": 23,
+    "mode": "active-window",
+    "indices": [
+     17,
+     21,
+     26,
+     30,
+     35,
+     39
+    ],
+    "fps": 8.0,
+    "dropped": []
+   }
+  },
+  "death": {
+   "frames": 12,
+   "fps": 8.0,
+   "mode": "attack",
+   "window": {
+    "start": 12,
+    "length": 78,
+    "mode": "active-window",
+    "indices": [
+     12,
+     19,
+     26,
+     33,
+     40,
+     47,
+     54,
+     61,
+     68,
+     75,
+     82,
+     89
+    ],
+    "fps": 8.0,
+    "dropped": []
+   }
+  },
+  "spin": {
+   "frames": 8,
+   "fps": 8.0,
+   "mode": "attack",
+   "window": {
+    "start": 0,
+    "length": 60,
+    "mode": "active-window",
+    "indices": [
+     0,
+     8,
+     17,
+     25,
+     34,
+     42,
+     51,
+     59
+    ],
+    "fps": 8.0,
+    "dropped": []
+   }
+  }
+ },
+ "poses": {
+  "rise": [
+   49,
+   51
+  ],
+  "fall": [
+   50,
+   43
+  ],
+  "land": [
+   45,
+   33
+  ],
+  "crouch_hold": [
+   52,
+   20
+  ],
+  "wall": [
+   30,
+   52
+  ],
+  "dash": [
+   61,
+   23
+  ],
+  "jump": [
+   74,
+   41
+  ]
+ },
+ "pose_atlas": {
+  "file": "dog_poses_atlas.png",
+  "frames": {
+   "jump": [
+    4,
+    15,
+    74,
+    41
+   ],
+   "rise": [
+    82,
+    5,
+    49,
+    51
+   ],
+   "fall": [
+    135,
+    13,
+    50,
+    43
+   ],
+   "land": [
+    189,
+    23,
+    45,
+    33
+   ],
+   "crouch_hold": [
+    238,
+    36,
+    52,
+    20
+   ],
+   "wall": [
+    294,
+    4,
+    30,
+    52
+   ],
+   "dash": [
+    328,
+    33,
+    61,
+    23
+   ]
+  },
+  "note": "bottom-aligned, x,y,w,h"
+ }
+}

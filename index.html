@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Roaring Roy — 640×480 Pixel Platformer</title>
+  </head>
+  <body>
+    <main class="cabinet" aria-label="Roaring Roy Pixel Platformer">
+      <div class="screen-frame" id="screen-frame">
+        <canvas
+          id="game"
+          width="640"
+          height="480"
+          tabindex="0"
+          aria-label="Roaring Roy 640 by 480 pixel platformer game canvas"
+        ></canvas>
+      </div>
+      <footer class="controls-bar" aria-label="Controls reference">
+        <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> Move</span>
+        <span><kbd>Space</kbd>/<kbd>Z</kbd> Jump &amp; Spin</span>
+        <span><kbd>↓</kbd>/<kbd>S</kbd> Belly-Crawl</span>
+        <span><kbd>X</kbd>/<kbd>J</kbd> ROAR</span>
+        <span><kbd>C</kbd>/<kbd>K</kbd> Pounce/Dig</span>
+        <span><kbd>Shift</kbd>/<kbd>L</kbd> Dash</span>
+        <button id="btn-mute" type="button" title="Toggle Sound (M)">SFX/BGM: ON</button>
+        <button id="btn-scale" type="button" title="Toggle Integer vs Fit Scaling">FIT 4:3</button>
+        <button id="btn-full" type="button" title="Fullscreen (F)">FULL</button>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "wasp",
+  "cell": [
+    37,
+    34
+  ],
+  "anchor": [
+    18,
+    17
+  ],
+  "frames": [
+    "flap0",
+    "flap1",
+    "flap2",
+    "dash"
+  ]
+}

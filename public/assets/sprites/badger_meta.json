@@ -1,0 +1,26 @@
+{
+  "name": "badger",
+  "cell": [
+    64,
+    39
+  ],
+  "anchor": [
+    32,
+    37
+  ],
+  "height": 40,
+  "cycles": {
+    "walk": {
+      "mode": "loop",
+      "fps": 9.6,
+      "frames": 8,
+      "seam": 0.141
+    },
+    "charge": {
+      "mode": "loop",
+      "fps": 8.3,
+      "frames": 8,
+      "seam": 0.04
+    }
+  }
+}

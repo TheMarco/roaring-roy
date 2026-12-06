@@ -1,0 +1,17 @@
+{
+  "name": "crow",
+  "cell": [
+    44,
+    38
+  ],
+  "anchor": [
+    22,
+    19
+  ],
+  "frames": [
+    "flap0",
+    "flap1",
+    "flap2",
+    "dive"
+  ]
+}

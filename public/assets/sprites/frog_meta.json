@@ -1,0 +1,17 @@
+{
+  "name": "frog",
+  "cell": [
+    50,
+    45
+  ],
+  "anchor": [
+    25,
+    43
+  ],
+  "frames": [
+    "idle",
+    "crouch",
+    "jump",
+    "fall"
+  ]
+}

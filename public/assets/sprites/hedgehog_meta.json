@@ -1,0 +1,19 @@
+{
+  "name": "hedgehog",
+  "cell": [
+    43,
+    40
+  ],
+  "anchor": [
+    21,
+    38
+  ],
+  "frames": [
+    "walk0",
+    "walk1",
+    "walk2",
+    "curl",
+    "stunned",
+    "hurt"
+  ]
+}

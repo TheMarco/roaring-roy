@@ -1,0 +1,19 @@
+{
+  "name": "squirrel",
+  "cell": [
+    68,
+    39
+  ],
+  "anchor": [
+    34,
+    38
+  ],
+  "height": 36,
+  "cycles": {
+    "throw": {
+      "mode": "attack",
+      "fps": 10.0,
+      "frames": 8
+    }
+  }
+}

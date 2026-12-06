@@ -1,0 +1,25 @@
+{
+  "name": "cat",
+  "cell": [
+    69,
+    41
+  ],
+  "anchor": [
+    34,
+    40
+  ],
+  "height": 38,
+  "cycles": {
+    "walk": {
+      "mode": "loop",
+      "fps": 10.9,
+      "frames": 8,
+      "seam": 0.267
+    },
+    "attack": {
+      "mode": "attack",
+      "fps": 10.0,
+      "frames": 6
+    }
+  }
+}

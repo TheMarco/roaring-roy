@@ -1,0 +1,30 @@
+{
+  "name": "boss",
+  "cell": [
+    116,
+    87
+  ],
+  "anchor": [
+    58,
+    84
+  ],
+  "height": 68,
+  "cycles": {
+    "walk": {
+      "mode": "loop",
+      "fps": 7.7,
+      "frames": 8,
+      "seam": 0.3
+    },
+    "attack": {
+      "mode": "attack",
+      "fps": 10.0,
+      "frames": 8
+    },
+    "hurt": {
+      "mode": "attack",
+      "fps": 10.0,
+      "frames": 6
+    }
+  }
+}
