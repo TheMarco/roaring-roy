@@ -1,4 +1,5 @@
 import type { GameAssets } from './assets';
+import type { GamepadFamily, InputDevice } from './input';
 import { drawPixelPanel, drawPixelText } from './pixelFont';
 import type { RoyPlayer } from './player';
 import {
@@ -50,6 +51,10 @@ export interface RenderContextState {
   pauseCursor: number;
   stageNames: string[];
   stageSubtitles: string[];
+  inputDevice: InputDevice;
+  gamepadFamily: GamepadFamily;
+  toastText: string;
+  toastAlpha: number;
 }
 
 /**
@@ -175,11 +180,13 @@ export class PixelRenderer {
 
     if (s.mode === 'title') {
       this.renderTitle(s);
+      this.renderToast(s);
       return;
     }
 
     if (s.mode === 'victory') {
       this.renderVictory(s);
+      this.renderToast(s);
       return;
     }
 
@@ -201,7 +208,7 @@ export class PixelRenderer {
     this.renderGatesAndBells(s.world, s.time);
     this.renderBreakableWalls(s.world, s.time);
     this.renderCheckpoints(s.world, s.time);
-    this.renderDigMounds(s.world, s.roy, s.time);
+    this.renderDigMounds(s.world, s.roy, s.time, s.inputDevice, s.gamepadFamily);
     this.renderSprings(s.world);
     this.renderCrates(s.world);
     this.renderSpikes(s.world);
@@ -229,6 +236,23 @@ export class PixelRenderer {
     else if (s.mode === 'paused') this.renderPause(s);
     else if (s.mode === 'stage_clear') this.renderStageClear(s);
     else if (s.mode === 'game_over') this.renderGameOver(s);
+    this.renderToast(s);
+  }
+
+  private renderToast(s: RenderContextState) {
+    if (!s.toastText || s.toastAlpha <= 0.02) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, s.toastAlpha));
+    const w = Math.max(190, s.toastText.length * 7 + 34);
+    const x = Math.round((GAME_W - w) / 2);
+    const y = 46;
+    drawPixelPanel(ctx, x, y, w, 24, 'rgba(16, 12, 28, 0.94)', '#7ef5d8', '#255c52');
+    drawPixelText(ctx, s.toastText, GAME_W / 2, y + 8, 1, '#b8ffee', {
+      align: 'center',
+      outline: '#0e1918',
+    });
+    ctx.restore();
   }
 
   private renderLoading(progress: number) {
@@ -329,18 +353,25 @@ export class PixelRenderer {
         }
       });
 
-      drawPixelText(ctx, 'ESC / LEFT TO BACK', px + 176, py + 228, 1, '#cbbbe6', { align: 'center' });
+      const backHint =
+        s.inputDevice === 'gamepad'
+          ? s.gamepadFamily === 'playstation'
+            ? 'CIRCLE / BACK'
+            : 'B / BACK'
+          : 'ESC / LEFT TO BACK';
+      drawPixelText(ctx, backHint, px + 176, py + 228, 1, '#cbbbe6', { align: 'center' });
     }
 
-    drawPixelText(
-      ctx,
-      'CRAWL (DOWN+MOVE)  |  DIG MOUNDS (C/K)  |  ROAR (X/J)  |  CHILI SUPER MODE!',
-      GAME_W / 2,
-      454,
-      1,
-      '#fff0bd',
-      { align: 'center', outline: '#160e20' }
-    );
+    const titleHint =
+      s.inputDevice === 'gamepad'
+        ? s.gamepadFamily === 'playstation'
+          ? 'CROSS: JUMP  |  SQUARE: ROAR  |  CIRCLE: DIG/POUNCE  |  R1/TRI: DASH'
+          : 'A: JUMP  |  X: ROAR  |  B: DIG/POUNCE  |  Y/RB: DASH  |  DOWN: CRAWL'
+        : 'CRAWL (DOWN+MOVE)  |  DIG MOUNDS (C/K)  |  ROAR (X/J)  |  CHILI SUPER MODE!';
+    drawPixelText(ctx, titleHint, GAME_W / 2, 454, 1, '#fff0bd', {
+      align: 'center',
+      outline: '#160e20',
+    });
   }
 
   private renderParallax(world: GameWorld, camX: number, time: number) {
@@ -624,10 +655,22 @@ export class PixelRenderer {
     }
   }
 
-  private renderDigMounds(world: GameWorld, roy: RoyPlayer, time: number) {
+  private renderDigMounds(
+    world: GameWorld,
+    roy: RoyPlayer,
+    time: number,
+    inputDevice: InputDevice,
+    gamepadFamily: GamepadFamily
+  ) {
     const ctx = this.ctx;
     const raw = this.assets!.items.dig_mound;
     const popped = this.pop(raw);
+    const digPrompt =
+      inputDevice === 'gamepad'
+        ? gamepadFamily === 'playstation'
+          ? 'DIG! (O)'
+          : 'DIG! (B)'
+        : 'DIG! (C)';
     for (const dm of world.digMounds) {
       if (dm.dug) {
         // Cozy small dug hole pit
@@ -642,7 +685,7 @@ export class PixelRenderer {
       const dy = Math.round(dm.y - raw.height + 2);
       ctx.drawImage(popped, dx, dy);
 
-      // Sparkling gold cue + "DIG! (C)" prompt when Roy walks nearby!
+      // Sparkling gold cue + "DIG! (C)" / "DIG! (B)" prompt when Roy walks nearby!
       const bob = Math.round(Math.sin(time * 6 + dm.id) * 2);
       ctx.fillStyle = '#fff5a8';
       ctx.fillRect(Math.round(dm.x - 12), dy + 2 + bob, 2, 2);
@@ -655,7 +698,7 @@ export class PixelRenderer {
         ctx.strokeStyle = '#ffd95a';
         ctx.lineWidth = 1;
         ctx.strokeRect(bx - 28 + 0.5, by - 2 + 0.5, 55, 10);
-        drawPixelText(ctx, 'DIG! (C)', bx, by, 1, '#ffe866', { align: 'center', outline: '#1a0e20' });
+        drawPixelText(ctx, digPrompt, bx, by, 1, '#ffe866', { align: 'center', outline: '#1a0e20' });
       }
     }
   }
@@ -1444,7 +1487,13 @@ export class PixelRenderer {
     ctx.globalAlpha = 1;
 
     drawPixelText(ctx, `SCORE: ${s.score}`, GAME_W / 2, 322, 2, '#ffd95a', { align: 'center' });
-    drawPixelText(ctx, 'PRESS ENTER / SPACE FOR NEXT STAGE', GAME_W / 2, 350, 1, '#cbbbe6', { align: 'center' });
+    const nextPrompt =
+      s.inputDevice === 'gamepad'
+        ? s.gamepadFamily === 'playstation'
+          ? 'PRESS CROSS / OPTIONS FOR NEXT STAGE'
+          : 'PRESS A / START FOR NEXT STAGE'
+        : 'PRESS ENTER / SPACE FOR NEXT STAGE';
+    drawPixelText(ctx, nextPrompt, GAME_W / 2, 350, 1, '#cbbbe6', { align: 'center' });
   }
 
   private renderGameOver(s: RenderContextState) {
@@ -1454,9 +1503,20 @@ export class PixelRenderer {
     drawPixelPanel(ctx, 150, 146, 340, 184, 'rgba(26, 12, 22, 0.96)', '#e85d5d', '#5c1e2a');
     drawPixelText(ctx, 'RUFF BREAK!', GAME_W / 2, 170, 4, '#ff7b7b', { align: 'center', outline: '#24090e' });
     drawPixelText(ctx, 'ROY GOT DIZZY AND NEEDS A NAP!', GAME_W / 2, 218, 1, '#f0d6db', { align: 'center' });
-    drawPixelText(ctx, 'PRESS ENTER / SPACE TO RETRY CHECKPOINT', GAME_W / 2, 256, 1, '#ffe66d', { align: 'center' });
-    drawPixelText(ctx, 'PRESS ESC FOR TITLE SCREEN', GAME_W / 2, 282, 1, '#c8b6d9', { align: 'center' });
-    void s;
+    const retryHint =
+      s.inputDevice === 'gamepad'
+        ? s.gamepadFamily === 'playstation'
+          ? 'PRESS CROSS TO RETRY CHECKPOINT'
+          : 'PRESS A / START TO RETRY CHECKPOINT'
+        : 'PRESS ENTER / SPACE TO RETRY CHECKPOINT';
+    const titleBackHint =
+      s.inputDevice === 'gamepad'
+        ? s.gamepadFamily === 'playstation'
+          ? 'PRESS CIRCLE FOR TITLE SCREEN'
+          : 'PRESS B FOR TITLE SCREEN'
+        : 'PRESS ESC FOR TITLE SCREEN';
+    drawPixelText(ctx, retryHint, GAME_W / 2, 256, 1, '#ffe66d', { align: 'center' });
+    drawPixelText(ctx, titleBackHint, GAME_W / 2, 282, 1, '#c8b6d9', { align: 'center' });
   }
 
   private renderVictory(s: RenderContextState) {

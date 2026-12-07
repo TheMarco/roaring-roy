@@ -94,6 +94,14 @@ body {
   padding: 5px 10px;
 }
 
+.controls-hints {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+}
+
 .controls-bar kbd {
   display: inline-block;
   padding: 1px 4px;
@@ -106,6 +114,12 @@ body {
   box-shadow: inset 0 -1px 0 #a9966f;
 }
 
+.controls-bar kbd.pad-btn {
+  background: #8ff5dc;
+  color: #102420;
+  box-shadow: inset 0 -1px 0 #3ca38b;
+}
+
 .controls-bar button {
   background: #2b233b;
   color: var(--accent);
@@ -116,6 +130,12 @@ body {
   font-size: 10px;
   font-weight: 700;
   cursor: pointer;
+}
+
+.controls-bar button.pad-connected {
+  background: #173a34;
+  color: #8ff5dc;
+  border-color: #4bd1b2;
 }
 
 .controls-bar button:hover {

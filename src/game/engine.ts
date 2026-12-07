@@ -1,7 +1,12 @@
 import { LEVELS } from '../levels/levels';
 import { loadAllAssets, type GameAssets } from './assets';
 import { SoundEngine } from './audio';
-import { InputManager, type InputSnapshot } from './input';
+import {
+  InputManager,
+  type GamepadInfo,
+  type InputDevice,
+  type InputSnapshot,
+} from './input';
 import { drawPixelPanel, drawPixelText } from './pixelFont';
 import { RoyPlayer } from './player';
 import { PixelRenderer } from './renderer';
@@ -82,8 +87,11 @@ export class RoaringRoyEngine {
   private trailerSub = '';
   private trailerFade = 0;
   private trailerEndCard = false;
+  private toastText = '';
+  private toastTimer = 0;
 
   public onMuteChanged?: (muted: boolean) => void;
+  public onGamepadChanged?: (info: GamepadInfo | null, device: InputDevice) => void;
 
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -93,6 +101,24 @@ export class RoaringRoyEngine {
     this.renderer = new PixelRenderer(ctx, null);
     this.input = new InputManager(canvas);
     this.input.onUserGesture = () => this.audio.unlock();
+    this.input.onGamepadChange = (info, event) => {
+      if (event === 'connected' && info) {
+        this.showToast(`${info.label} CONNECTED!`);
+        this.audio.playSelect();
+        this.input.rumble(70, 0.35, 0.15);
+      } else {
+        this.showToast('CONTROLLER DISCONNECTED');
+        if (this.mode === 'playing') {
+          this.mode = 'paused';
+          this.pauseCursor = 0;
+          this.audio.setDuck(true);
+        }
+      }
+      this.onGamepadChanged?.(info, this.input.getInputDevice());
+    };
+    this.input.onDeviceChange = (device) => {
+      this.onGamepadChanged?.(this.input.getGamepadInfo(), device);
+    };
 
     canvas.addEventListener('pointerdown', (ev) => {
       this.audio.unlock();
@@ -197,6 +223,18 @@ export class RoaringRoyEngine {
     const m = this.audio.toggleMute();
     this.onMuteChanged?.(m);
     return m;
+  }
+
+  public getInputInfo(): { gamepad: GamepadInfo | null; device: InputDevice } {
+    return {
+      gamepad: this.input.getGamepadInfo(),
+      device: this.input.getInputDevice(),
+    };
+  }
+
+  public showToast(text: string, duration = 2.6) {
+    this.toastText = text;
+    this.toastTimer = duration;
   }
 
   public getDebugState() {
@@ -384,6 +422,7 @@ export class RoaringRoyEngine {
       dashPressed: false,
       pausePressed: false,
       confirmPressed: false,
+      cancelPressed: false,
       restartPressed: false,
       ...override,
     };
@@ -410,6 +449,7 @@ export class RoaringRoyEngine {
   private fixedUpdate(dt: number, overrideInput?: InputSnapshot) {
     this.time += dt;
     if (this.navCooldown > 0) this.navCooldown = Math.max(0, this.navCooldown - dt);
+    if (this.toastTimer > 0) this.toastTimer = Math.max(0, this.toastTimer - dt);
 
     const inp = overrideInput ?? this.input.sample();
     if (this.mode === 'loading') return;
@@ -419,7 +459,7 @@ export class RoaringRoyEngine {
       return;
     }
     if (this.mode === 'victory') {
-      if (inp.confirmPressed || inp.pausePressed) {
+      if (inp.confirmPressed || inp.pausePressed || inp.cancelPressed) {
         this.audio.playSelect();
         this.returnToTitle();
       }
@@ -433,7 +473,7 @@ export class RoaringRoyEngine {
       if (inp.confirmPressed || inp.restartPressed) {
         this.audio.playSelect();
         this.respawnAtCheckpoint();
-      } else if (inp.pausePressed) {
+      } else if (inp.pausePressed || inp.cancelPressed) {
         this.audio.playSelect();
         this.returnToTitle();
       }
@@ -508,7 +548,7 @@ export class RoaringRoyEngine {
       }
     }
 
-    if (this.stageSelectOpen && (inp.pausePressed || inp.leftPressed)) {
+    if (this.stageSelectOpen && (inp.pausePressed || inp.cancelPressed || inp.leftPressed)) {
       this.stageSelectOpen = false;
       this.titleCursor = 1;
       this.audio.playSelect();
@@ -531,7 +571,7 @@ export class RoaringRoyEngine {
   }
 
   private updatePause(inp: InputSnapshot) {
-    if (inp.pausePressed) {
+    if (inp.pausePressed || inp.cancelPressed) {
       this.mode = 'playing';
       this.audio.setDuck(false);
       this.audio.playSelect();
@@ -830,6 +870,7 @@ export class RoaringRoyEngine {
       onDash: () => {
         this.audio.playDash();
         this.addShake(2.5, 0.10);
+        this.input.rumble(55, 0.25, 0.12);
       },
       onBark: (x, y, facing, superCharged) => {
         this.audio.playBark();
@@ -844,6 +885,7 @@ export class RoaringRoyEngine {
           superCharged,
         });
         this.addShake(superCharged ? 4.5 : 2.5, 0.10);
+        this.input.rumble(superCharged ? 130 : 85, superCharged ? 0.65 : 0.40, superCharged ? 0.50 : 0.22);
         this.spawnText(x + facing * 12, y - 16, superCharged ? 'MEGA ROAR!' : 'ROAR!', superCharged ? '#ff8c33' : '#ffe866');
       },
       onPounce: () => this.audio.playPounce(),
@@ -882,10 +924,12 @@ export class RoaringRoyEngine {
         sp.bounceAnim = 0.42;
         if (sp.kind === 'awning') {
           this.audio.playAwning();
+          this.input.rumble(55, 0.28, 0.10);
           this.spawnBurst(sp.x + sp.w / 2, sp.y + 4, 10, '#fff2d6', 140);
           this.spawnText(sp.x + sp.w / 2, sp.y - 12, 'BOING!', '#ffe866');
         } else {
           this.audio.playSpring();
+          this.input.rumble(50, 0.25, 0.10);
           this.spawnBurst(sp.x + sp.w / 2, sp.y + 4, 8, '#ffe66d', 130);
         }
       }
@@ -916,6 +960,7 @@ export class RoaringRoyEngine {
         this.audio.playCrateBreak();
         this.hitStop = 0.04;
         this.addShake(4, 0.14);
+        this.input.rumble(70, 0.35, 0.22);
         this.spawnBurst(cr.x + 16, cr.y + 16, 14, '#c7853e', 175);
         if (smashedByStomp) this.roy.bounce(-360);
 
@@ -1140,6 +1185,7 @@ export class RoaringRoyEngine {
         this.roy.startDig();
         this.audio.playDig();
         this.addShake(3, 0.14);
+        this.input.rumble(75, 0.35, 0.18);
         this.spawnBurst(dm.x, dm.y - 6, 16, '#8a5228', 165);
         this.spawnBurst(dm.x, dm.y - 10, 10, '#ffe866', 145);
 
@@ -1707,6 +1753,7 @@ export class RoaringRoyEngine {
     this.score += pts;
     this.hitStop = 0.048;
     this.addShake(4, 0.14);
+    this.input.rumble(80, 0.40, 0.25);
     this.audio.playEnemyDefeat();
     this.spawnBurst(e.x, e.y - 16, 16, '#ffe66d', 165);
     this.spawnBurst(e.x, e.y - 16, 8, '#ffffff', 120);
@@ -1925,6 +1972,7 @@ export class RoaringRoyEngine {
     this.score += amount * 350;
     this.hitStop = 0.065;
     this.addShake(7, 0.24);
+    this.input.rumble(145, 0.55, 0.60);
     this.audio.playBossHurt();
     this.spawnBurst(b.x, b.y - 44, 22, '#ffe66d', 200);
     this.spawnText(b.x, b.y - 84, `${label} -${amount}`, '#ffe866');
@@ -1958,6 +2006,7 @@ export class RoaringRoyEngine {
     if (!this.roy.takeDamage(fromX)) return;
     this.comboCount = 0;
     this.hitStop = 0.055;
+    this.input.rumble(195, 0.50, 0.78);
     this.addShake(6, 0.22);
     this.spawnBurst(this.roy.x, this.roy.y - 18, 12, '#ff7b7b', 150);
     if (!this.roy.alive) {
@@ -2064,6 +2113,10 @@ export class RoaringRoyEngine {
       pauseCursor: this.pauseCursor,
       stageNames: LEVELS.map((l) => l.name),
       stageSubtitles: LEVELS.map((l) => l.subtitle),
+      inputDevice: this.input.getInputDevice(),
+      gamepadFamily: this.input.getGamepadInfo()?.family ?? 'xbox',
+      toastText: this.toastTimer > 0 ? this.toastText : '',
+      toastAlpha: this.toastTimer > 0 ? Math.min(1, this.toastTimer * 2.2) : 0,
     });
 
     // Optional hard-pixel showcase trailer overlays (inactive during normal play)

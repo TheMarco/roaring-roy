@@ -17,12 +17,17 @@
         ></canvas>
       </div>
       <footer class="controls-bar" aria-label="Controls reference">
-        <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> Move</span>
-        <span><kbd>Space</kbd>/<kbd>Z</kbd> Jump &amp; Spin</span>
-        <span><kbd>↓</kbd>/<kbd>S</kbd> Belly-Crawl</span>
-        <span><kbd>X</kbd>/<kbd>J</kbd> ROAR</span>
-        <span><kbd>C</kbd>/<kbd>K</kbd> Pounce/Dig</span>
-        <span><kbd>Shift</kbd>/<kbd>L</kbd> Dash</span>
+        <div class="controls-hints" id="controls-hints">
+          <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> Move</span>
+          <span><kbd>Space</kbd>/<kbd>Z</kbd> Jump &amp; Spin</span>
+          <span><kbd>↓</kbd>/<kbd>S</kbd> Belly-Crawl</span>
+          <span><kbd>X</kbd>/<kbd>J</kbd> ROAR</span>
+          <span><kbd>C</kbd>/<kbd>K</kbd> Pounce/Dig</span>
+          <span><kbd>Shift</kbd>/<kbd>L</kbd> Dash</span>
+        </div>
+        <button id="btn-pad" type="button" title="Gamepad status — click to toggle Keyboard / Controller bindings">
+          PAD: WAIT
+        </button>
         <button id="btn-mute" type="button" title="Toggle Sound (M)">SFX/BGM: ON</button>
         <button id="btn-scale" type="button" title="Toggle Integer vs Fit Scaling">FIT 4:3</button>
         <button id="btn-full" type="button" title="Fullscreen (F)">FULL</button>

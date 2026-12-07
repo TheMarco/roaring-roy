@@ -24,11 +24,13 @@ A native **640×480 hard-pixel 2D platformer** starring **Roy**, a spotted dappl
 | :--- | :--- | :--- |
 | Move | `←` `→` or `A` `D` | Left Stick / D-Pad |
 | Jump & Spin Double-Jump | `Space`, `Z`, `↑`, or `W` | `A` / Cross |
-| Belly-Crawl (Crouch + Move) | Hold `↓` or `S` | Down |
+| Belly-Crawl (Crouch + Move) | Hold `↓` or `S` | Stick Down / D-Pad Down |
 | Sonic ROAR / Crouch-Roar | `X`, `J`, or `E` | `X` / Square |
-| Pounce / Dig Mound | `C` or `K` | `B` / Circle |
-| Air Dash | `Shift` or `L` | `Y` / RB / RT |
-| Pause / Mute / Fullscreen | `Esc` or `P` / `M` / `F` | Start |
+| Pounce / Dig Mound / Back | `C` or `K` | `B` / Circle |
+| Air Dash | `Shift` or `L` | `Y` / Triangle / `LB` / `RB` / `LT` / `RT` |
+| Pause / Restart / Mute / Fullscreen | `Esc` or `P` / `R` / `M` / `F` | `Start` / `Select` |
+
+> Plug-and-play controller support works across Xbox, PlayStation (DualSense / DualShock), Nintendo Switch Pro, 8BitDo, and generic USB/Bluetooth gamepads — with automatic button prompts, multi-slot detection, dual-rumble haptics, and auto-pause on disconnect.
 
 ## Running Locally
 
